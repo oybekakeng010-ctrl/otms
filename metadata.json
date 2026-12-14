@@ -1,0 +1,8 @@
+{
+  "name": "MILLIY TEST MOCK — Ona tili va adabiyot",
+  "description": "O‘zbekistonning ona tili va adabiyot fanidan milliy sertifikat imtihoni sharoitini simulyatsiya qiluvchi rasmiy mock imtihon va AI baholash tizimi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

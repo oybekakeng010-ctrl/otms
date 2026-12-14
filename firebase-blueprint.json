@@ -1,0 +1,308 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Authorized administrator account linked to Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt", "updatedAt"]
+    },
+    "Candidate": {
+      "title": "Candidate",
+      "description": "Registered exam candidate identified by first and last name.",
+      "type": "object",
+      "properties": {
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "normalizedFullName": { "type": "string", "minLength": 2, "maxLength": 170 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["firstName", "lastName", "normalizedFullName", "createdAt", "updatedAt"]
+    },
+    "AccessCode": {
+      "title": "AccessCode",
+      "description": "Single-use hashed access code binding a candidate to a specific exam.",
+      "type": "object",
+      "properties": {
+        "codeHash": { "type": "string", "minLength": 32, "maxLength": 128 },
+        "codeMask": { "type": "string", "maxLength": 32 },
+        "candidateId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "candidateFirstName": { "type": "string", "maxLength": 80 },
+        "candidateLastName": { "type": "string", "maxLength": 80 },
+        "examId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examTitle": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["active", "used", "revoked", "expired"] },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "usedAt": { "type": "string", "format": "date-time" },
+        "usedAttemptId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["codeHash", "codeMask", "candidateId", "examId", "status", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "Mock National Certificate exam specification and stage configuration.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "examDate": { "type": "string", "maxLength": 40 },
+        "durationMinutes": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "active", "closed"] },
+        "strictMode": { "type": "boolean" },
+        "heartbeatTimeoutSeconds": { "type": "number" },
+        "essayPrompt": { "type": "string", "maxLength": 3000 },
+        "essayInstructions": { "type": "string", "maxLength": 3000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "durationMinutes", "status", "strictMode", "essayPrompt", "createdAt", "updatedAt"]
+    },
+    "QuestionBankItem": {
+      "title": "QuestionBankItem",
+      "description": "Question stored in the question bank with answer key (server-only access).",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["Y-1", "Y-2", "O-1", "O-2"] },
+        "section": { "type": "string", "maxLength": 100 },
+        "topic": { "type": "string", "maxLength": 100 },
+        "difficulty": { "type": "number" },
+        "prompt": { "type": "string", "maxLength": 4000 },
+        "passage": { "type": "string", "maxLength": 8000 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "maxScore": { "type": "number" },
+        "explanation": { "type": "string", "maxLength": 2000 },
+        "source": { "type": "string", "maxLength": 300 },
+        "copyrightStatus": { "type": "string", "enum": ["original_demo", "official_public", "licensed"] },
+        "isDemo": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "section", "topic", "difficulty", "prompt", "maxScore", "active", "createdAt", "updatedAt"]
+    },
+    "Attempt": {
+      "title": "Attempt",
+      "description": "Individual candidate exam session tracking stages, server timer, and security state.",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examTitle": { "type": "string", "maxLength": 200 },
+        "candidateId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "candidateFirstName": { "type": "string", "maxLength": 80 },
+        "candidateLastName": { "type": "string", "maxLength": 80 },
+        "accessCodeId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["in_progress", "completed", "auto_terminated", "time_expired"] },
+        "currentStage": { "type": "number" },
+        "strictMode": { "type": "boolean" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "finishedAt": { "type": "string", "format": "date-time" },
+        "lastHeartbeatAt": { "type": "string", "format": "date-time" },
+        "terminationReason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["examId", "candidateId", "accessCodeId", "status", "currentStage", "startedAt", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "AttemptQuestion": {
+      "title": "AttemptQuestion",
+      "description": "Frozen randomized question variant assigned to an attempt (no answer key).",
+      "type": "object",
+      "properties": {
+        "attemptId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "questionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stage": { "type": "number" },
+        "orderIndex": { "type": "number" },
+        "type": { "type": "string", "enum": ["Y-1", "Y-2", "O-1", "O-2"] },
+        "topic": { "type": "string", "maxLength": 100 },
+        "difficulty": { "type": "number" },
+        "prompt": { "type": "string", "maxLength": 4000 },
+        "maxScore": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["attemptId", "questionId", "stage", "orderIndex", "type", "prompt", "maxScore", "createdAt"]
+    },
+    "Answer": {
+      "title": "Answer",
+      "description": "Candidate answer and server-computed score for a single attempt question.",
+      "type": "object",
+      "properties": {
+        "attemptId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "attemptQuestionId": { "type": "string", "maxLength": 128 },
+        "questionId": { "type": "string", "maxLength": 128 },
+        "stage": { "type": "number" },
+        "type": { "type": "string", "enum": ["Y-1", "Y-2", "O-1", "O-2"] },
+        "isAnswered": { "type": "boolean" },
+        "autoScore": { "type": "number" },
+        "manualScore": { "type": "number" },
+        "finalScore": { "type": "number" },
+        "needsManualReview": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["attemptId", "attemptQuestionId", "questionId", "stage", "type", "isAnswered", "updatedAt"]
+    },
+    "EssaySubmission": {
+      "title": "EssaySubmission",
+      "description": "Candidate Stage 3 essay draft and final submission.",
+      "type": "object",
+      "properties": {
+        "attemptId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examId": { "type": "string", "maxLength": 128 },
+        "candidateId": { "type": "string", "maxLength": 128 },
+        "prompt": { "type": "string", "maxLength": 3000 },
+        "content": { "type": "string", "maxLength": 40000 },
+        "wordCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "submitted", "evaluating", "evaluated", "error"] },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["attemptId", "examId", "candidateId", "content", "wordCount", "status", "updatedAt"]
+    },
+    "EssayEvaluation": {
+      "title": "EssayEvaluation",
+      "description": "AI 12-criteria evaluation and optional administrator adjustment record.",
+      "type": "object",
+      "properties": {
+        "attemptId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "candidateId": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "aiTotalScore": { "type": "number" },
+        "finalTotalScore": { "type": "number" },
+        "aiSummary": { "type": "string", "maxLength": 3000 },
+        "adminAdjusted": { "type": "boolean" },
+        "adjustmentReason": { "type": "string", "maxLength": 1000 },
+        "approvedBy": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["attemptId", "candidateId", "examId", "aiTotalScore", "finalTotalScore", "adminAdjusted", "createdAt", "updatedAt"]
+    },
+    "Result": {
+      "title": "Result",
+      "description": "Final aggregated exam result sheet and verification record.",
+      "type": "object",
+      "properties": {
+        "resultNumber": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "attemptId": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "examTitle": { "type": "string", "maxLength": 200 },
+        "candidateId": { "type": "string", "maxLength": 128 },
+        "candidateFirstName": { "type": "string", "maxLength": 80 },
+        "candidateLastName": { "type": "string", "maxLength": 80 },
+        "examDate": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["completed", "auto_terminated", "time_expired"] },
+        "closedTestScore": { "type": "number" },
+        "closedTestMax": { "type": "number" },
+        "openTestScore": { "type": "number" },
+        "openTestMax": { "type": "number" },
+        "essayScore": { "type": "number" },
+        "essayMax": { "type": "number" },
+        "rawTotalScore": { "type": "number" },
+        "rawMaxScore": { "type": "number" },
+        "percentage": { "type": "number" },
+        "estimated100Score": { "type": "number" },
+        "estimatedGrade": { "type": "string", "maxLength": 40 },
+        "essayStatus": { "type": "string", "enum": ["pending", "evaluated", "error"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["resultNumber", "attemptId", "examId", "candidateId", "status", "rawTotalScore", "rawMaxScore", "estimated100Score", "estimatedGrade", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and administrative action audit log.",
+      "type": "object",
+      "properties": {
+        "actorType": { "type": "string", "enum": ["admin", "candidate", "system"] },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 120 },
+        "targetCollection": { "type": "string", "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorType", "actorId", "action", "createdAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Global platform configuration managed by administrators.",
+      "type": "object",
+      "properties": {
+        "platformName": { "type": "string", "maxLength": 120 },
+        "defaultDurationMinutes": { "type": "number" },
+        "strictExamMode": { "type": "boolean" },
+        "heartbeatTimeoutSeconds": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["platformName", "defaultDurationMinutes", "strictExamMode", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Authorized admin records keyed by Firebase Auth UID."
+    },
+    "/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/Candidate" },
+      "description": "Candidate roster managed by administrators."
+    },
+    "/accessCodes/{codeId}": {
+      "schema": { "$ref": "#/entities/AccessCode" },
+      "description": "Single-use hashed access codes binding candidate and exam."
+    },
+    "/exams/{examId}": {
+      "schema": { "$ref": "#/entities/Exam" },
+      "description": "Exam definitions, blueprints, and essay prompts."
+    },
+    "/questionBank/{questionId}": {
+      "schema": { "$ref": "#/entities/QuestionBankItem" },
+      "description": "Question bank items containing answer keys (server and admin only)."
+    },
+    "/attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/Attempt" },
+      "description": "Active and completed candidate exam attempts."
+    },
+    "/attemptQuestions/{attemptQuestionId}": {
+      "schema": { "$ref": "#/entities/AttemptQuestion" },
+      "description": "Frozen randomized questions per attempt."
+    },
+    "/answers/{answerId}": {
+      "schema": { "$ref": "#/entities/Answer" },
+      "description": "Candidate answers and server-evaluated scores."
+    },
+    "/essaySubmissions/{attemptId}": {
+      "schema": { "$ref": "#/entities/EssaySubmission" },
+      "description": "Essay drafts and submitted texts keyed by attemptId."
+    },
+    "/essayEvaluations/{attemptId}": {
+      "schema": { "$ref": "#/entities/EssayEvaluation" },
+      "description": "Gemini AI 12-criteria evaluations and admin score adjustments."
+    },
+    "/results/{resultNumber}": {
+      "schema": { "$ref": "#/entities/Result" },
+      "description": "Official mock exam result sheets keyed by unique resultNumber."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only audit trail for admin adjustments and security events."
+    },
+    "/systemSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSettings" },
+      "description": "Global platform configuration."
+    }
+  }
+}

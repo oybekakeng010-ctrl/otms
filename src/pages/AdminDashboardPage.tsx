@@ -65,6 +65,7 @@ export function AdminDashboardPage({ onNavigate }: { onNavigate: (path: string) 
   const { adminProfile, signOut, getToken } = useAuth();
   const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
 
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
@@ -82,10 +83,19 @@ export function AdminDashboardPage({ onNavigate }: { onNavigate: (path: string) 
   const loadAll = useCallback(async () => {
     const token = await getToken();
     if (!token) return;
+    setLoadError(null);
     const headers = { Authorization: `Bearer ${token}` };
 
+    const dashRes = await fetch('/api/admin/dashboard', { headers });
+    if (!dashRes.ok) {
+      const errBody = await dashRes.json().catch(() => ({}));
+      setLoadError(errBody.error || 'Ma’lumotlarni yuklashda server xatosi yuz berdi.');
+      setLoading(false);
+      return;
+    }
+    setDashboard(await dashRes.json());
+
     const [
-      dashRes,
       exRes,
       qRes,
       codeRes,
@@ -97,7 +107,6 @@ export function AdminDashboardPage({ onNavigate }: { onNavigate: (path: string) 
       logRes,
       setRes,
     ] = await Promise.all([
-      fetch('/api/admin/dashboard', { headers }),
       fetch('/api/admin/exams', { headers }),
       fetch('/api/admin/questions', { headers }),
       fetch('/api/admin/access-codes', { headers }),
@@ -110,7 +119,6 @@ export function AdminDashboardPage({ onNavigate }: { onNavigate: (path: string) 
       fetch('/api/admin/settings', { headers }),
     ]);
 
-    if (dashRes.ok) setDashboard(await dashRes.json());
     if (exRes.ok) setExams((await exRes.json()).exams || []);
     if (qRes.ok) setQuestions((await qRes.json()).questions || []);
     if (codeRes.ok) setCodes((await codeRes.json()).codes || []);
@@ -199,7 +207,7 @@ export function AdminDashboardPage({ onNavigate }: { onNavigate: (path: string) 
         </div>
 
         <div className="p-4 border-t border-white/10 space-y-3 text-xs">
-          <div className="text-slate-300 truncate">{adminProfile?.email}</div>
+          <div className="text-slate-300 truncate">{adminProfile?.username || adminProfile?.email}</div>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -267,6 +275,11 @@ export function AdminDashboardPage({ onNavigate }: { onNavigate: (path: string) 
         </header>
 
         <main className="flex-1 p-6 max-w-7xl w-full mx-auto">
+          {loadError && (
+            <div className="mb-6 p-4 bg-red-50 border border-red-300 rounded-xl text-sm text-red-900 font-medium">
+              {loadError}
+            </div>
+          )}
           {loading ? (
             <div className="py-20 text-center text-sm text-slate-500">
               Ma’lumotlar yuklanmoqda...

@@ -127,10 +127,10 @@ service cloud.firestore {
     }
 
     match /systemSettings/{settingId} {
-      allow get: if isAdmin() && isValidId(settingId);
-      allow list: if isAdmin();
-      allow create: if isAdmin() && isValidId(settingId) && isValidSystemSettings(incoming()) && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(settingId) && isValidSystemSettings(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['platformName', 'defaultDurationMinutes', 'defaultY1Count', 'defaultY2Count', 'defaultO1Count', 'defaultO2Count', 'strictExamMode', 'heartbeatTimeoutSeconds', 'gradeThresholds', 'aiModel', 'certificateFooterNote', 'updatedAt']) && incoming().updatedAt == request.time;
+      allow get: if isAdmin() && isValidId(settingId) && settingId != 'adminCredentials';
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(settingId) && settingId != 'adminCredentials' && isValidSystemSettings(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(settingId) && settingId != 'adminCredentials' && isValidSystemSettings(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['platformName', 'defaultDurationMinutes', 'defaultY1Count', 'defaultY2Count', 'defaultO1Count', 'defaultO2Count', 'strictExamMode', 'heartbeatTimeoutSeconds', 'gradeThresholds', 'aiModel', 'certificateFooterNote', 'updatedAt']) && incoming().updatedAt == request.time;
       allow delete: if false;
     }
   }

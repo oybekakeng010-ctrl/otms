@@ -42,11 +42,36 @@ interface CandidateSessionPayload {
   exp: number;
 }
 
+const ADMIN_TOKEN_PREFIX = 'mtm_adm1.';
+const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+interface AdminSessionPayload {
+  type: 'admin_session';
+  uid: string;
+  email: string;
+  name: string;
+  username: string;
+  exp: number;
+}
+
+interface StoredAdminCredentials {
+  username: string;
+  normalizedUsername: string;
+  passwordSalt: string;
+  passwordHash: string;
+  claimedAt: string;
+  updatedAt: string;
+}
+
+let memoryAdminCredentials: StoredAdminCredentials | null = null;
+
 interface AuthedAdminRequest extends Request {
   adminUser?: {
     uid: string;
     email: string;
     name?: string;
+    username?: string;
+    authType?: 'password' | 'google';
   };
 }
 
@@ -173,21 +198,174 @@ function isSameOriginRequest(req: Request): boolean {
   }
 }
 
-async function verifyAdmin(req: AuthedAdminRequest, res: Response, next: NextFunction): Promise<void> {
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
-      res.status(401).json({ error: 'Administrator autentifikatsiyasi talab qilinadi.' });
-      return;
-    }
-    const token = authHeader.slice(7);
-    const decoded = await adminAuth.verifyIdToken(token);
-    if (!decoded.email || decoded.email_verified !== true) {
-      res.status(403).json({ error: 'Tasdiqlangan elektron pochta talab qilinadi.' });
-      return;
-    }
+function signCustomAdminToken(payload: AdminSessionPayload): string {
+  const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(`admin:${data}`).digest('base64url');
+  return `${ADMIN_TOKEN_PREFIX}${data}.${sig}`;
+}
 
-    const isPrimary = decoded.email.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
+function verifyCustomAdminToken(token: string): AdminSessionPayload | null {
+  if (!token.startsWith(ADMIN_TOKEN_PREFIX)) return null;
+  try {
+    const body = token.slice(ADMIN_TOKEN_PREFIX.length);
+    const parts = body.split('.');
+    if (parts.length !== 2) return null;
+    const [data, sig] = parts;
+    const expectedSig = crypto
+      .createHmac('sha256', SESSION_SECRET)
+      .update(`admin:${data}`)
+      .digest('base64url');
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expectedSig);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf-8')) as AdminSessionPayload;
+    if (parsed.type !== 'admin_session' || !parsed.uid || !parsed.email || Date.now() > parsed.exp) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function hashAdminPassword(password: string): { passwordSalt: string; passwordHash: string } {
+  const passwordSalt = crypto.randomBytes(16).toString('hex');
+  const passwordHash = crypto.scryptSync(password, passwordSalt, 64).toString('hex');
+  return { passwordSalt, passwordHash };
+}
+
+function verifyAdminPasswordHash(password: string, passwordSalt: string, storedHash: string): boolean {
+  const derived = crypto.scryptSync(password, passwordSalt, 64);
+  const stored = Buffer.from(storedHash, 'hex');
+  return derived.length === stored.length && crypto.timingSafeEqual(derived, stored);
+}
+
+function verifyPlaintextConstantTime(input: string, expected: string): boolean {
+  const a = crypto.createHash('sha256').update(input).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function getEnvAdminCredentials(): { username: string; password: string } | null {
+  const envPass = process.env.ADMIN_PASSWORD;
+  if (!envPass || envPass.trim().length === 0) {
+    return null;
+  }
+  const envUser = process.env.ADMIN_USERNAME?.trim() || 'admin';
+  return { username: envUser, password: envPass };
+}
+
+async function loadStoredAdminCredentials(): Promise<StoredAdminCredentials | null> {
+  try {
+    const snap = await adminDb.collection('systemSettings').doc('adminCredentials').get();
+    if (snap.exists) {
+      const data = snap.data() as StoredAdminCredentials;
+      memoryAdminCredentials = data;
+      return data;
+    }
+  } catch (err) {
+    if (!isFirestorePermissionError(err)) {
+      console.error('Load admin credentials error:', err);
+    }
+  }
+  return memoryAdminCredentials;
+}
+
+function issueAdminAuthResponse(username: string) {
+  const payload: AdminSessionPayload = {
+    type: 'admin_session',
+    uid: 'admin_credentials',
+    email: PRIMARY_ADMIN_EMAIL,
+    name: username,
+    username,
+    exp: Date.now() + ADMIN_SESSION_TTL_MS,
+  };
+  const token = signCustomAdminToken(payload);
+  return {
+    ok: true,
+    token,
+    admin: {
+      uid: payload.uid,
+      email: payload.email,
+      name: payload.name,
+      username: payload.username,
+      authType: 'password' as const,
+    },
+  };
+}
+
+function isFirestorePermissionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  const code = (err as { code?: unknown }).code;
+  return code === 7 || msg.includes('PERMISSION_DENIED');
+}
+
+function isFirestoreAlreadyExistsError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  const code = (err as { code?: unknown }).code;
+  return code === 6 || msg.includes('ALREADY_EXISTS');
+}
+
+function sendFirestoreRouteError(
+  res: Response,
+  err: unknown,
+  label: string,
+  fallbackMessage: string
+): void {
+  if (isFirestorePermissionError(err)) {
+    console.warn(`${label}: Firestore IAM ruxsati yetarli emas (PERMISSION_DENIED).`);
+    res.status(503).json({
+      error:
+        'Server (Firebase Admin SDK) Firestore bazasiga kira olmadi (PERMISSION_DENIED). Google Cloud IAM da AI Studio service account ga roles/datastore.user ruxsatini bering.',
+    });
+    return;
+  }
+  console.error(`${label}:`, err);
+  res.status(500).json({ error: fallbackMessage });
+}
+
+async function verifyAdmin(req: AuthedAdminRequest, res: Response, next: NextFunction): Promise<void> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader?.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Administrator autentifikatsiyasi talab qilinadi.' });
+    return;
+  }
+  const token = authHeader.slice(7);
+
+  // 1. Custom password-based admin Bearer token (HMAC signed)
+  const customPayload = verifyCustomAdminToken(token);
+  if (customPayload) {
+    req.adminUser = {
+      uid: customPayload.uid,
+      email: customPayload.email,
+      name: customPayload.name,
+      username: customPayload.username,
+      authType: 'password',
+    };
+    next();
+    return;
+  }
+
+  // 2. Firebase Google Sign-In ID token
+  let decoded: Awaited<ReturnType<typeof adminAuth.verifyIdToken>>;
+  try {
+    decoded = await adminAuth.verifyIdToken(token);
+  } catch (err) {
+    console.error('Admin token verification error:', err);
+    res.status(401).json({ error: 'Sessiya yaroqsiz yoki muddati tugagan.' });
+    return;
+  }
+
+  if (!decoded.email || decoded.email_verified !== true) {
+    res.status(403).json({ error: 'Tasdiqlangan elektron pochta talab qilinadi.' });
+    return;
+  }
+
+  const isPrimary = decoded.email.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
+
+  try {
     const adminDoc = await adminDb.collection('admins').doc(decoded.uid).get();
     if (!isPrimary && !adminDoc.exists) {
       res.status(403).json({ error: 'Sizda administrator huquqi mavjud emas.' });
@@ -205,17 +383,37 @@ async function verifyAdmin(req: AuthedAdminRequest, res: Response, next: NextFun
         updatedAt: nowIso,
       });
     }
-
-    req.adminUser = {
-      uid: decoded.uid,
-      email: decoded.email,
-      name: decoded.name,
-    };
-    next();
   } catch (err) {
-    console.error('Admin verification error:', err);
-    res.status(401).json({ error: 'Sessiya yaroqsiz yoki muddati tugagan.' });
+    if (isPrimary && isFirestorePermissionError(err)) {
+      // Allow primary admin auth check to succeed so dashboard can show clear DB setup status
+      req.adminUser = {
+        uid: decoded.uid,
+        email: decoded.email,
+        name: decoded.name,
+        authType: 'google',
+      };
+      next();
+      return;
+    }
+    if (isFirestorePermissionError(err)) {
+      res.status(503).json({
+        error:
+          'Serverning Firestore bazasiga kirish huquqi (IAM) hali berilmagan. Loyiha sozlamalarini tekshiring.',
+      });
+      return;
+    }
+    console.error('Admin DB check error:', err);
+    res.status(500).json({ error: 'Administrator ma’lumotlarini tekshirishda server xatosi.' });
+    return;
   }
+
+  req.adminUser = {
+    uid: decoded.uid,
+    email: decoded.email,
+    name: decoded.name,
+    authType: 'google',
+  };
+  next();
 }
 
 function verifyCandidateCookie(req: AuthedCandidateRequest, res: Response, next: NextFunction): void {
@@ -806,6 +1004,13 @@ async function startServer() {
         return;
       }
       console.error('Start attempt error:', err);
+      if (isFirestorePermissionError(err)) {
+        res.status(503).json({
+          error:
+            'Ma’lumotlar bazasiga server ruxsati (IAM) hali sozlanmagan. Administrator bilan bog‘laning.',
+        });
+        return;
+      }
       res.status(500).json({ error: 'Imtihonni boshlashda server xatosi yuz berdi.' });
     }
   });
@@ -1416,8 +1621,168 @@ async function startServer() {
   });
 
   // ============================================================================
-  // ADMIN PANEL ROUTES (FIREBASE ID TOKEN + ADMIN ROLE VERIFICATION)
+  // ADMIN PANEL AUTH & ROUTES (CUSTOM CREDENTIALS OR FIREBASE GOOGLE TOKEN)
   // ============================================================================
+  app.get('/api/admin/auth-status', async (_req, res) => {
+    const envCreds = getEnvAdminCredentials();
+    if (envCreds) {
+      res.json({ mode: 'ready' });
+      return;
+    }
+    const stored = await loadStoredAdminCredentials();
+    res.json({ mode: stored ? 'ready' : 'needs_setup' });
+  });
+
+  app.post('/api/admin/setup-credentials', async (req, res) => {
+    try {
+      if (!isSameOriginRequest(req)) {
+        res.status(403).json({ error: 'Noto‘g‘ri manba so‘rovi.' });
+        return;
+      }
+      if (getEnvAdminCredentials()) {
+        res.status(409).json({
+          error: 'Administrator login va paroli server sozlamalari orqali allaqachon o‘rnatilgan.',
+        });
+        return;
+      }
+
+      const rawUsername = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+      const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+      const rawConfirm = typeof req.body?.confirmPassword === 'string' ? req.body.confirmPassword : '';
+
+      if (rawUsername.length < 3 || rawUsername.length > 64 || !/^[a-zA-Z0-9._@-]+$/.test(rawUsername)) {
+        res.status(400).json({
+          error: 'Login kamida 3 ta belgidan iborat bo‘lishi kerak (faqat lotin harflari, raqamlar va . _ @ -).',
+        });
+        return;
+      }
+      if (rawPassword.length < 8 || rawPassword.length > 128) {
+        res.status(400).json({ error: 'Parol kamida 8 ta belgidan iborat bo‘lishi kerak.' });
+        return;
+      }
+      if (rawPassword !== rawConfirm) {
+        res.status(400).json({ error: 'Parollar bir-biriga mos kelmadi.' });
+        return;
+      }
+
+      const existing = await loadStoredAdminCredentials();
+      if (existing) {
+        res.status(409).json({ error: 'Administrator login va paroli allaqachon o‘rnatilgan.' });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const { passwordSalt, passwordHash } = hashAdminPassword(rawPassword);
+      const creds: StoredAdminCredentials = {
+        username: rawUsername,
+        normalizedUsername: rawUsername.toLowerCase(),
+        passwordSalt,
+        passwordHash,
+        claimedAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      try {
+        await adminDb.collection('systemSettings').doc('adminCredentials').create(creds);
+        memoryAdminCredentials = creds;
+        await writeAuditLog({
+          actorType: 'admin',
+          actorId: 'admin_credentials',
+          actorEmail: PRIMARY_ADMIN_EMAIL,
+          action: 'ADMIN_CREDENTIALS_CLAIMED',
+          targetCollection: 'systemSettings',
+          targetId: 'adminCredentials',
+          details: `Administrator logini (${creds.username}) birinchi marta o‘rnatildi.`,
+        });
+      } catch (err) {
+        if (isFirestoreAlreadyExistsError(err)) {
+          res.status(409).json({ error: 'Administrator login va paroli allaqachon o‘rnatilgan.' });
+          return;
+        }
+        if (isFirestorePermissionError(err)) {
+          if (memoryAdminCredentials) {
+            res.status(409).json({ error: 'Administrator login va paroli allaqachon o‘rnatilgan.' });
+            return;
+          }
+          memoryAdminCredentials = creds;
+        } else {
+          throw err;
+        }
+      }
+
+      res.status(201).json(issueAdminAuthResponse(creds.username));
+    } catch (err) {
+      console.error('Setup admin credentials error:', err);
+      res.status(500).json({ error: 'Administrator ma’lumotlarini saqlashda xato.' });
+    }
+  });
+
+  app.post('/api/admin/login', async (req, res) => {
+    try {
+      if (!isSameOriginRequest(req)) {
+        res.status(403).json({ error: 'Noto‘g‘ri manba so‘rovi.' });
+        return;
+      }
+
+      const rateKey = `admin:${req.ip || 'unknown'}`;
+      const rate = checkLoginRateLimit(rateKey);
+      if (!rate.allowed) {
+        res.status(429).json({
+          error: `Juda ko‘p noto‘g‘ri urinish. ${Math.ceil((rate.retryAfterSec || 60) / 60)} daqiqadan keyin qayta urinib ko‘ring.`,
+        });
+        return;
+      }
+
+      const rawUsername = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+      const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+
+      if (!rawUsername || !rawPassword) {
+        res.status(400).json({ error: 'Login va parolni kiriting.' });
+        return;
+      }
+
+      const envCreds = getEnvAdminCredentials();
+      if (envCreds) {
+        const userOk = verifyPlaintextConstantTime(
+          rawUsername.toLowerCase(),
+          envCreds.username.trim().toLowerCase()
+        );
+        const passOk = verifyPlaintextConstantTime(rawPassword, envCreds.password);
+        if (!userOk || !passOk) {
+          recordLoginFailure(rateKey);
+          res.status(401).json({ error: 'Login yoki parol noto‘g‘ri.' });
+          return;
+        }
+        clearLoginFailures(rateKey);
+        res.json(issueAdminAuthResponse(envCreds.username));
+        return;
+      }
+
+      const stored = await loadStoredAdminCredentials();
+      if (!stored) {
+        res.status(400).json({
+          error: 'Administrator login va paroli hali o‘rnatilmagan. Avval yangi login va parol yarating.',
+          needsSetup: true,
+        });
+        return;
+      }
+
+      const userOk = verifyPlaintextConstantTime(rawUsername.toLowerCase(), stored.normalizedUsername);
+      const passOk = verifyAdminPasswordHash(rawPassword, stored.passwordSalt, stored.passwordHash);
+      if (!userOk || !passOk) {
+        recordLoginFailure(rateKey);
+        res.status(401).json({ error: 'Login yoki parol noto‘g‘ri.' });
+        return;
+      }
+
+      clearLoginFailures(rateKey);
+      res.json(issueAdminAuthResponse(stored.username));
+    } catch (err) {
+      console.error('Admin login error:', err);
+      res.status(500).json({ error: 'Tizimga kirishda server xatosi.' });
+    }
+  });
+
   app.get('/api/admin/me', verifyAdmin, (req: AuthedAdminRequest, res) => {
     res.json({ ok: true, admin: req.adminUser });
   });
@@ -1494,8 +1859,7 @@ async function startServer() {
           .slice(0, 8),
       });
     } catch (err) {
-      console.error('Dashboard error:', err);
-      res.status(500).json({ error: 'Dashboard statistikasini olishda xato.' });
+      sendFirestoreRouteError(res, err, 'Dashboard error', 'Dashboard statistikasini olishda xato.');
     }
   });
 
@@ -1517,8 +1881,7 @@ async function startServer() {
       });
       res.json({ exams });
     } catch (err) {
-      console.error('List exams error:', err);
-      res.status(500).json({ error: 'Imtihonlar ro‘yxatini olishda xato.' });
+      sendFirestoreRouteError(res, err, 'List exams error', 'Imtihonlar ro‘yxatini olishda xato.');
     }
   });
 
@@ -1630,8 +1993,7 @@ async function startServer() {
       const questions = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       res.json({ questions });
     } catch (err) {
-      console.error('List questions error:', err);
-      res.status(500).json({ error: 'Savollar bazasini olishda xato.' });
+      sendFirestoreRouteError(res, err, 'List questions error', 'Savollar bazasini olishda xato.');
     }
   });
 
@@ -1809,8 +2171,7 @@ async function startServer() {
 
       res.json({ candidates });
     } catch (err) {
-      console.error('List candidates error:', err);
-      res.status(500).json({ error: 'Nomzodlar ro‘yxatini olishda xato.' });
+      sendFirestoreRouteError(res, err, 'List candidates error', 'Nomzodlar ro‘yxatini olishda xato.');
     }
   });
 
@@ -1884,8 +2245,7 @@ async function startServer() {
       });
       res.json({ codes });
     } catch (err) {
-      console.error('List access codes error:', err);
-      res.status(500).json({ error: 'Kirish kodlarini olishda xato.' });
+      sendFirestoreRouteError(res, err, 'List access codes error', 'Kirish kodlarini olishda xato.');
     }
   });
 
@@ -2064,8 +2424,7 @@ async function startServer() {
       });
       res.json({ essays });
     } catch (err) {
-      console.error('List essays error:', err);
-      res.status(500).json({ error: 'Esselar ro‘yxatini olishda xato.' });
+      sendFirestoreRouteError(res, err, 'List essays error', 'Esselar ro‘yxatini olishda xato.');
     }
   });
 
@@ -2178,8 +2537,7 @@ async function startServer() {
       }
       res.json({ openAnswers: items });
     } catch (err) {
-      console.error('Open answers list error:', err);
-      res.status(500).json({ error: 'Ochiq javoblarni olishda xato.' });
+      sendFirestoreRouteError(res, err, 'Open answers list error', 'Ochiq javoblarni olishda xato.');
     }
   });
 
@@ -2236,8 +2594,7 @@ async function startServer() {
       const results = snap.docs.map((d) => d.data());
       res.json({ results });
     } catch (err) {
-      console.error('List results error:', err);
-      res.status(500).json({ error: 'Natijalarni olishda xato.' });
+      sendFirestoreRouteError(res, err, 'List results error', 'Natijalarni olishda xato.');
     }
   });
 
@@ -2247,8 +2604,7 @@ async function startServer() {
       const attempts = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       res.json({ attempts });
     } catch (err) {
-      console.error('List attempts error:', err);
-      res.status(500).json({ error: 'Urinishlarni olishda xato.' });
+      sendFirestoreRouteError(res, err, 'List attempts error', 'Urinishlarni olishda xato.');
     }
   });
 
@@ -2258,8 +2614,7 @@ async function startServer() {
       const logs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       res.json({ logs });
     } catch (err) {
-      console.error('List audit logs error:', err);
-      res.status(500).json({ error: 'Audit jurnalini olishda xato.' });
+      sendFirestoreRouteError(res, err, 'List audit logs error', 'Audit jurnalini olishda xato.');
     }
   });
 
@@ -2269,8 +2624,7 @@ async function startServer() {
       const settings = await getSystemSettings();
       res.json({ settings });
     } catch (err) {
-      console.error('Get settings error:', err);
-      res.status(500).json({ error: 'Sozlamalarni olishda xato.' });
+      sendFirestoreRouteError(res, err, 'Get settings error', 'Sozlamalarni olishda xato.');
     }
   });
 
